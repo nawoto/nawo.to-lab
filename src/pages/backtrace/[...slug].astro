@@ -1,0 +1,57 @@
+---
+import { getCollection, render } from 'astro:content';
+import ArticleLayout from '../../layouts/ArticleLayout.astro';
+import { getLogSlug } from '../../utils/slug';
+
+export async function getStaticPaths() {
+  const backtracePosts = await getCollection('backtrace');
+
+  // 公開日順にソート（新しい記事が前に来るように）
+  const sortedBacktracePosts = backtracePosts.sort(
+    (a, b) => new Date(b.data.pubDate).getTime() - new Date(a.data.pubDate).getTime()
+  );
+
+  return sortedBacktracePosts.map((post, index: number) => {
+    const previousPost = sortedBacktracePosts[index + 1] || undefined;
+    const nextPost = sortedBacktracePosts[index - 1] || undefined;
+
+    const urlSlug = getLogSlug(post.id);
+
+    return {
+      params: { slug: urlSlug },
+      props: {
+        post,
+        previousPost: previousPost
+          ? {
+              id: previousPost.id,
+              collection: 'backtrace',
+              data: previousPost.data,
+            }
+          : undefined,
+        nextPost: nextPost
+          ? {
+              id: nextPost.id,
+              collection: 'backtrace',
+              data: nextPost.data,
+            }
+          : undefined,
+      },
+    };
+  });
+}
+
+const { post, previousPost, nextPost } = Astro.props;
+const { Content, headings } = await render(post);
+const shareUrl = `https://nawoto.github.io/nawo.to-lab/backtrace/${Astro.params.slug}`;
+---
+
+<ArticleLayout
+  title={post.data.title}
+  content={post}
+  previousPost={previousPost}
+  nextPost={nextPost}
+  shareUrl={shareUrl}
+  headings={headings}
+>
+  <Content />
+</ArticleLayout>

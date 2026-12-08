@@ -1,0 +1,33 @@
+---
+import { getBookByAsin } from '../data/books';
+import { SITE } from '../config';
+
+const { asin } = Astro.props;
+const book = getBookByAsin(asin);
+if (!book) throw new Error(`Book with ASIN ${asin} not found`);
+function formatAuthorName(author: string) {
+  return author.replace(/西村\s*直人/g, '<strong>西村 直人</strong>');
+}
+const amazonUrl = `https://www.amazon.co.jp/dp/${book.asin}?tag=${SITE.affiliate.amazon}`;
+---
+
+<div class="book-card group">
+  <div class="book-cover">
+    <picture>
+      <source srcset={book.coverImage.replace('.png', '.webp')} type="image/webp" />
+      <img src={book.coverImage} alt={`${book.title} の表紙`} />
+    </picture>
+  </div>
+  <div class="book-content">
+    <h3 class="book-title">📚 {book.title}</h3>
+    <p class="book-author" set:html={formatAuthorName(book.author)} />
+    <p class="book-description">{book.description}</p>
+    <a
+      href={amazonUrl}
+      class="amazon-link transition-colors duration-200 group-hover:bg-green-500 group-hover:text-white"
+      target="_blank"
+      rel="noopener noreferrer"
+      >📖 Amazonで見る</a
+    >
+  </div>
+</div>

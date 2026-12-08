@@ -1,0 +1,54 @@
+---
+import { type CollectionEntry, getCollection, render } from 'astro:content';
+import type { NavigationPost } from '../../types/index.js';
+import ArticleLayout from '../../layouts/ArticleLayout.astro';
+import { getTextSlug } from '../../utils/slug';
+
+export async function getStaticPaths() {
+  const texts = await getCollection('texts', (entry) => import.meta.env.DEV || !entry.data.draft);
+
+  // 公開日順にソート（新しい記事が前に来るように）
+  const sortedTexts = texts.sort(
+    (a, b) => new Date(b.data.pubDate).getTime() - new Date(a.data.pubDate).getTime()
+  );
+
+  return sortedTexts.map((text: CollectionEntry<'texts'>, index: number) => {
+    const previousText = sortedTexts[index + 1] || null; // より古い記事
+    const nextText = sortedTexts[index - 1] || null; // より新しい記事
+
+    const slug = getTextSlug(text.id);
+
+    const previousPost: NavigationPost | undefined = previousText
+      ? { id: previousText.id, collection: 'texts', data: previousText.data }
+      : undefined;
+
+    const nextPost: NavigationPost | undefined = nextText
+      ? { id: nextText.id, collection: 'texts', data: nextText.data }
+      : undefined;
+
+    return {
+      params: { slug },
+      props: {
+        text,
+        previousPost,
+        nextPost,
+      },
+    };
+  });
+}
+
+const { text, previousPost, nextPost } = Astro.props;
+const { Content, headings } = await render(text);
+const shareUrl = `https://nawoto.github.io/nawo.to-lab/texts/${Astro.params.slug}`;
+---
+
+<ArticleLayout
+  title={text.data.title}
+  content={text}
+  previousPost={previousPost}
+  nextPost={nextPost}
+  shareUrl={shareUrl}
+  headings={headings}
+>
+  <Content />
+</ArticleLayout>
