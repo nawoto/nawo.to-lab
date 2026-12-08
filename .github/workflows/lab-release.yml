@@ -1,0 +1,139 @@
+name: Lab Pages release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      previous_run_id:
+        description: 'Rollback only: successful normal Lab Pages release run ID. Empty = current main.'
+        type: string
+        required: false
+
+permissions: {}
+concurrency:
+  group: lab-pages
+  cancel-in-progress: false
+
+jobs:
+  select:
+    if: >-
+      github.repository == 'nawoto/nawo.to-lab' &&
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'push' || github.actor == 'nawoto')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      sha: ${{ steps.revision.outputs.sha }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: refs/heads/main
+          fetch-depth: 0
+          persist-credentials: false
+      - id: revision
+        env:
+          RUN_ID: ${{ inputs.previous_run_id }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          sha="$GITHUB_SHA"
+          if [[ -n "$RUN_ID" ]]; then
+            [[ "$RUN_ID" =~ ^[0-9]{1,15}$ ]]
+            result="$(gh api "repos/nawoto/nawo.to-lab/actions/runs/$RUN_ID")"
+            echo "$result" | jq -e '
+              .status == "completed" and .conclusion == "success" and
+              .event == "push" and .head_branch == "main" and
+              .head_repository.full_name == "nawoto/nawo.to-lab" and
+              .path == ".github/workflows/lab-release.yml"
+            ' >/dev/null
+            attempt="$(jq -er .run_attempt <<<"$result")"
+            [[ "$attempt" =~ ^[1-9][0-9]{0,4}$ ]]
+            gh api "repos/nawoto/nawo.to-lab/actions/runs/$RUN_ID/attempts/$attempt/jobs" | jq -e '
+              [.jobs[] | select(.conclusion == "success").name] as $passing |
+              (["build","deploy","smoke"] - $passing) == []
+            ' >/dev/null
+            sha="$(jq -er .head_sha <<<"$result")"
+            [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
+            git merge-base --is-ancestor "$sha" HEAD
+            [[ "$sha" != "$(git rev-parse HEAD)" ]]
+          else
+            [[ "$sha" == "$(git rev-parse HEAD)" ]] || {
+              echo 'main advanced; skipping an older release' >&2
+              exit 1
+            }
+          fi
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: select
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.sha }}
+          path: trusted
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ needs.select.outputs.sha }}
+          path: candidate
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+      - working-directory: candidate
+        env:
+          ASTRO_TELEMETRY_DISABLED: '1'
+          TZ: Asia/Tokyo
+          SOURCE_SHA: ${{ needs.select.outputs.sha }}
+        run: |
+          set -euo pipefail
+          npm ci --ignore-scripts --no-audit
+          npm audit --audit-level=high
+          unshare -Urn -- bash -e -c 'npm run format:check && npm run lint:check && npm run check && npm run duplicate && npm run build'
+          node ../trusted/factory/release/artifact.mjs prepare "$SOURCE_SHA"
+      - uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3
+        with:
+          path: candidate/dist
+
+  deploy:
+    needs: [select, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    outputs:
+      page_url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4
+        id: deployment
+
+  smoke:
+    needs: [select, deploy]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+      - env:
+          SOURCE_SHA: ${{ needs.select.outputs.sha }}
+          PAGE_URL: ${{ needs.deploy.outputs.page_url }}
+        run: node factory/release/artifact.mjs smoke "$SOURCE_SHA" "$PAGE_URL"
