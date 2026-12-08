@@ -2,8 +2,8 @@
 
 本番 `nawoto/nawo.to` の公開済みコードを SHA
 `f091f61ee64e00e38d751a74f8313d92fdc832ba` で固定して複製した実験版です。
-公開先は GitHub Pages のプロジェクト URL
-`https://nawoto.github.io/nawo.to-lab/` を想定します。DNSや本番の設定は変更しません。
+公開先は `https://lab.nawo.to/` です。GitHub Pages の Custom domain と、Cloudflare の
+`lab` CNAME（`nawoto.github.io`、DNS only）の両方で設定します。本番ドメインは変更しません。
 
 - [使い方と運用](docs/operations.md)
 - [プロダクト文脈](docs/product-context.md)・[完了条件](docs/definition-of-done.md)
