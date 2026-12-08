@@ -74,7 +74,10 @@ jobs:
     timeout-minutes: 12
     permissions:
       contents: read
+      pages: read
     steps:
+      - uses: actions/configure-pages@983d7736d9b0ae728b81ab479565c72886d7745b # v5
+        id: pages
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: ${{ github.sha }}
@@ -93,12 +96,14 @@ jobs:
           ASTRO_TELEMETRY_DISABLED: '1'
           TZ: Asia/Tokyo
           SOURCE_SHA: ${{ needs.select.outputs.sha }}
+          EXPECTED_PAGES_URL: ${{ steps.pages.outputs.base_url }}
         run: |
           set -euo pipefail
           npm ci --ignore-scripts --no-audit
           npm audit --audit-level=high
           bash ../trusted/factory/offline.sh bash -e -c 'npm run format:check && npm run lint:check && npm run check && npm run duplicate && npm run build'
-          node ../trusted/factory/release/artifact.mjs prepare "$SOURCE_SHA"
+          test -n "$EXPECTED_PAGES_URL"
+          node ../trusted/factory/release/artifact.mjs prepare "$SOURCE_SHA" "$EXPECTED_PAGES_URL"
       - uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3
         with:
           path: candidate/dist
