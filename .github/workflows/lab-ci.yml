@@ -67,3 +67,12 @@ jobs:
           bash factory/offline.sh node factory/quality/check.mjs validate factory/quality/sample-contract.json
           bash factory/offline.sh node factory/quality/check.mjs acceptance ../candidate/dist /nawo.to-lab/ factory/quality/sample-contract.json
           bash factory/offline.sh node factory/quality/check.mjs regress dist ../candidate/dist /nawo.to-lab/ factory/quality/sample-contract.json visual-results
+      - name: Validate a lab custom-domain artifact
+        working-directory: candidate
+        run: |
+          set -euo pipefail
+          bash ../trusted/factory/offline.sh node factory/release/artifact.mjs prepare "$GITHUB_SHA" https://lab.nawo.to/
+          cd ../trusted
+          bash factory/offline.sh env FACTORY_SITE_ORIGIN=https://lab.nawo.to node factory/quality/check.mjs links ../candidate/dist /
+          bash factory/offline.sh env FACTORY_SITE_ORIGIN=https://lab.nawo.to node factory/quality/check.mjs smoke ../candidate/dist /
+          bash factory/offline.sh env FACTORY_SITE_ORIGIN=https://lab.nawo.to node factory/quality/check.mjs acceptance ../candidate/dist / factory/quality/sample-contract.json
