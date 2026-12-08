@@ -1,0 +1,277 @@
+# Optional hosted authoring pilot. It cannot merge, deploy, or change GitHub.
+name: Factory author (opt-in)
+on:
+  issues:
+    types: [labeled]
+permissions:
+  contents: read
+concurrency:
+  group: factory-codex-author
+  cancel-in-progress: false
+jobs:
+  intake:
+    if: >-
+      github.repository == 'nawoto/nawo.to-lab' &&
+      github.ref == 'refs/heads/main' &&
+      vars.FACTORY_CODEX_ENABLED == 'true' &&
+      github.actor == 'nawoto' &&
+      github.triggering_actor == 'nawoto' &&
+      github.event.issue.user.login == 'nawoto' &&
+      github.event.label.name == 'factory-run'
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    outputs:
+      request: ${{ steps.input.outputs.request }}
+      number: ${{ steps.input.outputs.number }}
+      started: ${{ steps.input.outputs.started }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - id: input
+        run: python3 factory/agent/tool.py intake
+  spec:
+    needs: [intake]
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    environment: factory-codex
+    outputs:
+      data: ${{ steps.valid.outputs.data }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Validate enablement and deadline
+        env:
+          ENABLED: ${{ vars.FACTORY_CODEX_ENABLED }}
+          HAS_KEY: ${{ secrets.FACTORY_OPENAI_API_KEY != '' }}
+          STARTED: ${{ needs.intake.outputs.started }}
+        run: |
+          test "$ENABLED" = true
+          test "$HAS_KEY" = true
+          test "$(( $(date +%s) - STARTED ))" -lt 1500
+      - name: Prepare prompt
+        env:
+          REQUEST: ${{ needs.intake.outputs.request }}
+        run: python3 factory/agent/prompt.py spec
+      - id: codex
+        name: Propose in a read-only sandbox
+        uses: openai/codex-action@7c536bb5d85a1862fb9196883f1e73ac7f857114 # v1
+        timeout-minutes: 5
+        with:
+          openai-api-key: ${{ secrets.FACTORY_OPENAI_API_KEY }}
+          codex-version: '0.172.0'
+          safety-strategy: drop-sudo
+          permission-profile: ':read-only'
+          prompt-file: .factory-agent-prompt.txt
+          effort: low
+      - id: valid
+        name: Validate model data without executing it
+        env:
+          RESULT: ${{ steps.codex.outputs.final-message }}
+        run: python3 factory/agent/tool.py validate spec
+  author:
+    needs: [intake, spec]
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    environment: factory-codex
+    outputs:
+      data: ${{ steps.valid.outputs.data }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Validate enablement and deadline
+        env:
+          ENABLED: ${{ vars.FACTORY_CODEX_ENABLED }}
+          HAS_KEY: ${{ secrets.FACTORY_OPENAI_API_KEY != '' }}
+          STARTED: ${{ needs.intake.outputs.started }}
+        run: |
+          test "$ENABLED" = true
+          test "$HAS_KEY" = true
+          test "$(( $(date +%s) - STARTED ))" -lt 1500
+      - name: Prepare prompt
+        env:
+          BRIEF: ${{ needs.spec.outputs.data }}
+        run: python3 factory/agent/prompt.py author
+      - id: codex
+        name: Propose in a read-only sandbox
+        uses: openai/codex-action@7c536bb5d85a1862fb9196883f1e73ac7f857114 # v1
+        timeout-minutes: 5
+        with:
+          openai-api-key: ${{ secrets.FACTORY_OPENAI_API_KEY }}
+          codex-version: '0.172.0'
+          safety-strategy: drop-sudo
+          permission-profile: ':read-only'
+          prompt-file: .factory-agent-prompt.txt
+          effort: low
+      - id: valid
+        name: Validate model data without executing it
+        env:
+          RESULT: ${{ steps.codex.outputs.final-message }}
+        run: python3 factory/agent/tool.py validate author
+  review:
+    needs: [intake, spec, author]
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    environment: factory-codex
+    outputs:
+      data: ${{ steps.valid.outputs.data }}
+      approved: ${{ steps.valid.outputs.approved }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Validate enablement and deadline
+        env:
+          ENABLED: ${{ vars.FACTORY_CODEX_ENABLED }}
+          HAS_KEY: ${{ secrets.FACTORY_OPENAI_API_KEY != '' }}
+          STARTED: ${{ needs.intake.outputs.started }}
+        run: |
+          test "$ENABLED" = true
+          test "$HAS_KEY" = true
+          test "$(( $(date +%s) - STARTED ))" -lt 1500
+      - name: Prepare prompt
+        env:
+          REQUEST: ${{ needs.intake.outputs.request }}
+          SPEC: ${{ needs.spec.outputs.data }}
+          CANDIDATE: ${{ needs.author.outputs.data }}
+        run: python3 factory/agent/prompt.py review
+      - id: codex
+        name: Propose in a read-only sandbox
+        uses: openai/codex-action@7c536bb5d85a1862fb9196883f1e73ac7f857114 # v1
+        timeout-minutes: 5
+        with:
+          openai-api-key: ${{ secrets.FACTORY_OPENAI_API_KEY }}
+          codex-version: '0.172.0'
+          safety-strategy: drop-sudo
+          permission-profile: ':read-only'
+          prompt-file: .factory-agent-prompt.txt
+          effort: low
+      - id: valid
+        name: Validate model data without executing it
+        env:
+          RESULT: ${{ steps.codex.outputs.final-message }}
+        run: python3 factory/agent/tool.py validate review
+  repair:
+    needs: [intake, spec, author, review]
+    if: needs.review.outputs.approved == 'false'
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    environment: factory-codex
+    outputs:
+      data: ${{ steps.valid.outputs.data }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Validate enablement and deadline
+        env:
+          ENABLED: ${{ vars.FACTORY_CODEX_ENABLED }}
+          HAS_KEY: ${{ secrets.FACTORY_OPENAI_API_KEY != '' }}
+          STARTED: ${{ needs.intake.outputs.started }}
+        run: |
+          test "$ENABLED" = true
+          test "$HAS_KEY" = true
+          test "$(( $(date +%s) - STARTED ))" -lt 1500
+      - name: Prepare prompt
+        env:
+          BRIEF: ${{ needs.spec.outputs.data }}
+          CANDIDATE: ${{ needs.author.outputs.data }}
+          FEEDBACK: ${{ needs.review.outputs.data }}
+        run: python3 factory/agent/prompt.py repair
+      - id: codex
+        name: Propose in a read-only sandbox
+        uses: openai/codex-action@7c536bb5d85a1862fb9196883f1e73ac7f857114 # v1
+        timeout-minutes: 5
+        with:
+          openai-api-key: ${{ secrets.FACTORY_OPENAI_API_KEY }}
+          codex-version: '0.172.0'
+          safety-strategy: drop-sudo
+          permission-profile: ':read-only'
+          prompt-file: .factory-agent-prompt.txt
+          effort: low
+      - id: valid
+        name: Validate model data without executing it
+        env:
+          RESULT: ${{ steps.codex.outputs.final-message }}
+        run: python3 factory/agent/tool.py validate repair
+  recheck:
+    needs: [intake, spec, repair]
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    environment: factory-codex
+    outputs:
+      data: ${{ steps.valid.outputs.data }}
+      approved: ${{ steps.valid.outputs.approved }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Validate enablement and deadline
+        env:
+          ENABLED: ${{ vars.FACTORY_CODEX_ENABLED }}
+          HAS_KEY: ${{ secrets.FACTORY_OPENAI_API_KEY != '' }}
+          STARTED: ${{ needs.intake.outputs.started }}
+        run: |
+          test "$ENABLED" = true
+          test "$HAS_KEY" = true
+          test "$(( $(date +%s) - STARTED ))" -lt 1500
+      - name: Prepare prompt
+        env:
+          REQUEST: ${{ needs.intake.outputs.request }}
+          SPEC: ${{ needs.spec.outputs.data }}
+          CANDIDATE: ${{ needs.repair.outputs.data }}
+        run: python3 factory/agent/prompt.py review
+      - id: codex
+        name: Propose in a read-only sandbox
+        uses: openai/codex-action@7c536bb5d85a1862fb9196883f1e73ac7f857114 # v1
+        timeout-minutes: 5
+        with:
+          openai-api-key: ${{ secrets.FACTORY_OPENAI_API_KEY }}
+          codex-version: '0.172.0'
+          safety-strategy: drop-sudo
+          permission-profile: ':read-only'
+          prompt-file: .factory-agent-prompt.txt
+          effort: low
+      - id: valid
+        name: Validate model data without executing it
+        env:
+          RESULT: ${{ steps.codex.outputs.final-message }}
+        run: python3 factory/agent/tool.py validate review
+  evidence:
+    needs: [intake, spec, author, review, repair, recheck]
+    if: >-
+      always() && !cancelled() &&
+      (needs.review.outputs.approved == 'true' || needs.recheck.outputs.approved == 'true')
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Render only the allowlisted static patch
+        env:
+          STARTED: ${{ needs.intake.outputs.started }}
+          REQUEST: ${{ needs.intake.outputs.request }}
+          SPEC: ${{ needs.spec.outputs.data }}
+          RESULT: ${{ needs.recheck.outputs.approved == 'true' && needs.repair.outputs.data || needs.author.outputs.data }}
+          REVIEW: ${{ needs.recheck.outputs.approved == 'true' && needs.recheck.outputs.data || needs.review.outputs.data }}
+          REPAIR_COUNT: ${{ needs.recheck.outputs.approved == 'true' && '1' || '0' }}
+        run: |
+          test "$(( $(date +%s) - STARTED ))" -lt 1800
+          python3 factory/agent/tool.py render
+      - name: Publish authoring evidence only
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: factory-author-${{ needs.intake.outputs.number }}-${{ github.run_id }}
+          path: factory-author-evidence/
+          if-no-files-found: error
+          retention-days: 7
