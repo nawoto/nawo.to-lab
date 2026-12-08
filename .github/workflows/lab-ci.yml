@@ -1,0 +1,69 @@
+name: Lab quality
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lab-quality-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  quality:
+    if: github.repository == 'nawoto/nawo.to-lab'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          path: candidate
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha || github.sha }}
+          path: trusted
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+      - name: Build and existing quality checks
+        working-directory: candidate
+        env:
+          ASTRO_TELEMETRY_DISABLED: '1'
+          TZ: Asia/Tokyo
+        run: |
+          set -euo pipefail
+          npm ci --ignore-scripts --no-audit
+          npm audit --audit-level=high
+          unshare -Urn -- bash -e -c 'npm run format:check && npm run lint:check && npm run check && npm run duplicate && npm run build'
+      - name: Prepare browser and trusted checks
+        working-directory: trusted
+        run: |
+          set -euo pipefail
+          npm ci --prefix factory/quality --ignore-scripts --no-audit
+          factory/quality/node_modules/.bin/playwright install --with-deps chromium
+      - name: Run offline app smoke and check every generated internal link
+        working-directory: trusted
+        run: |
+          set -euo pipefail
+          unshare -Urn -- node factory/quality/check.mjs links ../candidate/dist /nawo.to-lab/
+          unshare -Urn -- node factory/quality/check.mjs smoke ../candidate/dist /nawo.to-lab/
+      - name: Pilot acceptance and visual regression
+        if: github.event_name == 'pull_request' && github.head_ref == 'factory/pilot-about-home'
+        working-directory: trusted
+        env:
+          ASTRO_TELEMETRY_DISABLED: '1'
+          TZ: Asia/Tokyo
+        run: |
+          set -euo pipefail
+          npm ci --ignore-scripts --no-audit
+          unshare -Urn -- npm run build
+          unshare -Urn -- node factory/quality/check.mjs validate factory/quality/sample-contract.json
+          unshare -Urn -- node factory/quality/check.mjs acceptance ../candidate/dist /nawo.to-lab/ factory/quality/sample-contract.json
+          unshare -Urn -- node factory/quality/check.mjs regress dist ../candidate/dist /nawo.to-lab/ factory/quality/sample-contract.json visual-results
