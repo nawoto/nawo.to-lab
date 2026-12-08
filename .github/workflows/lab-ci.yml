@@ -41,7 +41,7 @@ jobs:
           set -euo pipefail
           npm ci --ignore-scripts --no-audit
           npm audit --audit-level=high
-          unshare -Urn -- bash -e -c 'npm run format:check && npm run lint:check && npm run check && npm run duplicate && npm run build'
+          bash ../trusted/factory/offline.sh bash -e -c 'npm run format:check && npm run lint:check && npm run check && npm run duplicate && npm run build'
       - name: Prepare browser and trusted checks
         working-directory: trusted
         run: |
@@ -52,8 +52,8 @@ jobs:
         working-directory: trusted
         run: |
           set -euo pipefail
-          unshare -Urn -- node factory/quality/check.mjs links ../candidate/dist /nawo.to-lab/
-          unshare -Urn -- node factory/quality/check.mjs smoke ../candidate/dist /nawo.to-lab/
+          bash factory/offline.sh node factory/quality/check.mjs links ../candidate/dist /nawo.to-lab/
+          bash factory/offline.sh node factory/quality/check.mjs smoke ../candidate/dist /nawo.to-lab/
       - name: Pilot acceptance and visual regression
         if: github.event_name == 'pull_request' && github.head_ref == 'factory/pilot-about-home'
         working-directory: trusted
@@ -63,7 +63,7 @@ jobs:
         run: |
           set -euo pipefail
           npm ci --ignore-scripts --no-audit
-          unshare -Urn -- npm run build
-          unshare -Urn -- node factory/quality/check.mjs validate factory/quality/sample-contract.json
-          unshare -Urn -- node factory/quality/check.mjs acceptance ../candidate/dist /nawo.to-lab/ factory/quality/sample-contract.json
-          unshare -Urn -- node factory/quality/check.mjs regress dist ../candidate/dist /nawo.to-lab/ factory/quality/sample-contract.json visual-results
+          bash factory/offline.sh npm run build
+          bash factory/offline.sh node factory/quality/check.mjs validate factory/quality/sample-contract.json
+          bash factory/offline.sh node factory/quality/check.mjs acceptance ../candidate/dist /nawo.to-lab/ factory/quality/sample-contract.json
+          bash factory/offline.sh node factory/quality/check.mjs regress dist ../candidate/dist /nawo.to-lab/ factory/quality/sample-contract.json visual-results

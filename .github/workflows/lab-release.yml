@@ -97,7 +97,7 @@ jobs:
           set -euo pipefail
           npm ci --ignore-scripts --no-audit
           npm audit --audit-level=high
-          unshare -Urn -- bash -e -c 'npm run format:check && npm run lint:check && npm run check && npm run duplicate && npm run build'
+          bash ../trusted/factory/offline.sh bash -e -c 'npm run format:check && npm run lint:check && npm run check && npm run duplicate && npm run build'
           node ../trusted/factory/release/artifact.mjs prepare "$SOURCE_SHA"
       - uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3
         with:
